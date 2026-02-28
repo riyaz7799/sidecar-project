@@ -1,0 +1,152 @@
+version: "3.8"
+
+services:
+  log-aggregator:
+    build: ./log-aggregator
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  user-service:
+    build: ./user-service
+    ports:
+      - "3001:3001"
+    volumes:
+      - user_service_logs:/var/log/app
+    environment:
+      - SERVICE_NAME=user-service
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3001/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  user-logging-sidecar:
+    build: ./logging-sidecar
+    volumes:
+      - user_service_logs:/var/log/app:ro
+    environment:
+      - SERVICE_NAME=user-service
+      - ENVIRONMENT=development
+      - LOG_AGGREGATOR_URL=http://log-aggregator:8080/logs
+    depends_on:
+      user-service:
+        condition: service_healthy
+      log-aggregator:
+        condition: service_healthy
+
+  user-metrics-sidecar:
+    build: ./metrics-sidecar
+    ports:
+      - "9101:9100"
+    environment:
+      - SERVICE_NAME=user-service
+      - ENVIRONMENT=development
+      - APP_METRICS_URL=http://user-service:3001/metrics
+    depends_on:
+      user-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9100/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  product-service:
+    build: ./product-service
+    ports:
+      - "3002:3002"
+    volumes:
+      - product_service_logs:/var/log/app
+    environment:
+      - SERVICE_NAME=product-service
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3002/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  product-logging-sidecar:
+    build: ./logging-sidecar
+    volumes:
+      - product_service_logs:/var/log/app:ro
+    environment:
+      - SERVICE_NAME=product-service
+      - ENVIRONMENT=development
+      - LOG_AGGREGATOR_URL=http://log-aggregator:8080/logs
+    depends_on:
+      product-service:
+        condition: service_healthy
+      log-aggregator:
+        condition: service_healthy
+
+  product-metrics-sidecar:
+    build: ./metrics-sidecar
+    ports:
+      - "9102:9100"
+    environment:
+      - SERVICE_NAME=product-service
+      - ENVIRONMENT=development
+      - APP_METRICS_URL=http://product-service:3002/metrics
+    depends_on:
+      product-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9100/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  order-service:
+    build: ./order-service
+    ports:
+      - "3003:3003"
+    volumes:
+      - order_service_logs:/var/log/app
+    environment:
+      - SERVICE_NAME=order-service
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3003/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  order-logging-sidecar:
+    build: ./logging-sidecar
+    volumes:
+      - order_service_logs:/var/log/app:ro
+    environment:
+      - SERVICE_NAME=order-service
+      - ENVIRONMENT=development
+      - LOG_AGGREGATOR_URL=http://log-aggregator:8080/logs
+    depends_on:
+      order-service:
+        condition: service_healthy
+      log-aggregator:
+        condition: service_healthy
+
+  order-metrics-sidecar:
+    build: ./metrics-sidecar
+    ports:
+      - "9103:9100"
+    environment:
+      - SERVICE_NAME=order-service
+      - ENVIRONMENT=development
+      - APP_METRICS_URL=http://order-service:3003/metrics
+    depends_on:
+      order-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9100/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  user_service_logs: {}
+  product_service_logs: {}
+  order_service_logs: {}
