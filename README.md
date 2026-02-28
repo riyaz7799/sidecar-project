@@ -1,354 +1,309 @@
-\# Centralized Logging and Metrics Collection using the Sidecar Pattern
+# 🚀 Centralized Logging & Metrics Collection — Sidecar Pattern in Docker
 
+A production-inspired multi-container application demonstrating the **Sidecar Pattern** for centralized observability. Three microservices each have dedicated logging and metrics sidecars running alongside them, automatically collecting and forwarding all observability data to a central aggregator — without the application knowing anything about the infrastructure.
 
+---
 
-\## Overview
+## 📌 Table of Contents
 
+- [Overview](#overview)
+- [Architecture](#architecture)
+- [Project Structure](#project-structure)
+- [Prerequisites](#prerequisites)
+- [Quick Start](#quick-start)
+- [Services & Ports](#services--ports)
+- [API Endpoints](#api-endpoints)
+- [Verification Guide](#verification-guide)
+- [Environment Variables](#environment-variables)
+- [How It Works](#how-it-works)
+- [Key Design Principles](#key-design-principles)
 
+---
 
-This project demonstrates the \*\*Sidecar Pattern\*\* in a multi-container Docker application. Three application services (user, product, order) each have a dedicated logging sidecar and metrics sidecar running alongside them. A centralized log aggregator collects all logs from the sidecars.
+## 📖 Overview
 
+In microservices architecture, observability (logging + metrics) is a cross-cutting concern. Instead of writing logging/monitoring code inside every service, the **Sidecar Pattern** offloads this responsibility to dedicated helper containers.
 
+This project implements:
+- **3 Application Services** — each writes JSON logs to a file and exposes a `/metrics` endpoint
+- **3 Logging Sidecars** — each tails the log file, enriches entries, and forwards to a central aggregator
+- **3 Metrics Sidecars** — each scrapes `/metrics`, adds labels, and re-exposes enriched metrics
+- **1 Log Aggregator** — receives all logs from all sidecars in one place
 
-\## Architecture
+---
 
-
+## 🏗️ Architecture
 
 ```
-
-user-service        --> user-logging-sidecar   --> log-aggregator
-
-&nbsp;                   --> user-metrics-sidecar   (exposes enriched metrics on port 9101)
-
-
-
-product-service     --> product-logging-sidecar --> log-aggregator
-
-&nbsp;                   --> product-metrics-sidecar  (exposes enriched metrics on port 9102)
-
-
-
-order-service       --> order-logging-sidecar  --> log-aggregator
-
-&nbsp;                   --> order-metrics-sidecar  (exposes enriched metrics on port 9103)
-
+┌─────────────────────────────────────────────────────────────────┐
+│                        Docker Network                           │
+│                                                                 │
+│  ┌─────────────┐    logs     ┌──────────────────┐              │
+│  │ user-service│ ──────────► │ user-logging-    │              │
+│  │  port:3001  │  (volume)   │ sidecar          │──────┐       │
+│  │             │             └──────────────────┘      │ POST  │
+│  │             │  scrape     ┌──────────────────┐      │ /logs │
+│  │             │ ◄────────── │ user-metrics-    │      │       │
+│  └─────────────┘             │ sidecar port:9101│      ▼       │
+│                              └──────────────────┘  ┌─────────┐ │
+│                                                     │  log-   │ │
+│  ┌─────────────┐    logs     ┌──────────────────┐  │aggregat-│ │
+│  │product-     │ ──────────► │ product-logging- │  │or       │ │
+│  │service      │  (volume)   │ sidecar          │──│port:8080│ │
+│  │ port:3002   │             └──────────────────┘  └─────────┘ │
+│  │             │  scrape     ┌──────────────────┐      ▲       │
+│  │             │ ◄────────── │ product-metrics- │      │       │
+│  └─────────────┘             │ sidecar port:9102│      │       │
+│                              └──────────────────┘      │       │
+│                                                         │       │
+│  ┌─────────────┐    logs     ┌──────────────────┐      │       │
+│  │ order-      │ ──────────► │ order-logging-   │──────┘       │
+│  │ service     │  (volume)   │ sidecar          │              │
+│  │  port:3003  │             └──────────────────┘              │
+│  │             │  scrape     ┌──────────────────┐              │
+│  │             │ ◄────────── │ order-metrics-   │              │
+│  └─────────────┘             │ sidecar port:9103│              │
+│                              └──────────────────┘              │
+└─────────────────────────────────────────────────────────────────┘
 ```
 
+---
 
+## 📁 Project Structure
 
-\- \*\*App Services\*\*: Write JSON logs to a shared volume file and expose a `/metrics` endpoint.
+```
+sidecar-project/
+├── 📄 docker-compose.yml          # Orchestrates all 10 containers
+├── 📄 .env.example                # Environment variable documentation
+├── 📄 README.md                   # This file
+│
+├── 📂 user-service/               # User microservice (Flask, port 3001)
+│   ├── app.py
+│   ├── requirements.txt
+│   └── Dockerfile
+│
+├── 📂 product-service/            # Product microservice (Flask, port 3002)
+│   ├── app.py
+│   ├── requirements.txt
+│   └── Dockerfile
+│
+├── 📂 order-service/              # Order microservice (Flask, port 3003)
+│   ├── app.py
+│   ├── requirements.txt
+│   └── Dockerfile
+│
+├── 📂 logging-sidecar/            # Tails logs, enriches, forwards to aggregator
+│   ├── sidecar.py
+│   ├── requirements.txt
+│   └── Dockerfile
+│
+├── 📂 metrics-sidecar/            # Scrapes metrics, adds labels, re-exposes
+│   ├── sidecar.py
+│   ├── requirements.txt
+│   └── Dockerfile
+│
+└── 📂 log-aggregator/             # Central log receiver (Flask, port 8080)
+    ├── app.py
+    ├── requirements.txt
+    └── Dockerfile
+```
 
-\- \*\*Logging Sidecar\*\*: Tails the log file, enriches entries with `service\_name` and `environment`, and forwards to the log aggregator.
+---
 
-\- \*\*Metrics Sidecar\*\*: Scrapes the app's `/metrics` endpoint every 15 seconds, adds labels, and re-exposes enriched metrics.
+## ✅ Prerequisites
 
-\- \*\*Log Aggregator\*\*: Receives all logs via HTTP POST and stores the last 10 in memory.
+Make sure you have the following installed:
 
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (v20+)
+- Docker Compose v2+
+- Git
 
-
-\## Prerequisites
-
-
-
-\- \[Docker Desktop](https://www.docker.com/products/docker-desktop/) installed and running
-
-\- Docker Compose v2+
-
-
-
-\## Setup and Running
-
-
-
-\### 1. Clone the repository
-
-
-
+Verify installation:
 ```bash
+docker --version
+docker compose version
+```
 
-git clone <your-repo-url>
+---
 
+## ⚡ Quick Start
+
+**1. Clone the repository**
+```bash
+git clone https://github.com/riyaz7799/sidecar-project.git
 cd sidecar-project
-
 ```
 
-
-
-\### 2. Configure environment variables
-
-
-
+**2. Set up environment variables**
 ```bash
-
-copy .env.example .env
-
+cp .env.example .env
 ```
 
-
-
-\### 3. Build and start all services
-
-
-
+**3. Build and start all containers**
 ```bash
-
 docker-compose up --build
-
 ```
 
-
-
-Wait about 1-2 minutes for all containers to become healthy.
-
-
-
-\### 4. Stop all services
-
-
-
+**4. Verify everything is running**
 ```bash
+docker-compose ps
+```
 
+All 10 containers should show status as **healthy** within 2-3 minutes.
+
+**5. Stop all containers**
+```bash
 docker-compose down
-
 ```
 
+---
 
+## 🌐 Services & Ports
 
-\## Service Ports
+| Service | Port | Description |
+|---|---|---|
+| user-service | 3001 | User microservice |
+| product-service | 3002 | Product microservice |
+| order-service | 3003 | Order microservice |
+| log-aggregator | 8080 | Central log receiver |
+| user-metrics-sidecar | 9101 | Enriched metrics for user-service |
+| product-metrics-sidecar | 9102 | Enriched metrics for product-service |
+| order-metrics-sidecar | 9103 | Enriched metrics for order-service |
 
+---
 
+## 📡 API Endpoints
 
-| Service | Port |
+### Application Services
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/health` | Health check — returns `{"status": "healthy"}` |
+| GET | `/` | Main endpoint — returns service name |
+| GET | `/metrics` | Prometheus-format metrics |
 
-|---|---|
+### Log Aggregator
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/logs` | Receive enriched log entry — returns `202 Accepted` |
+| GET | `/logs` | Retrieve last 10 received logs |
+| GET | `/health` | Health check |
 
-| user-service | 3001 |
+### Metrics Sidecars
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/metrics` | Enriched Prometheus metrics with labels |
+| GET | `/health` | Health check |
 
-| product-service | 3002 |
+---
 
-| order-service | 3003 |
+## 🔍 Verification Guide
 
-| log-aggregator | 8080 |
-
-| user-metrics-sidecar | 9101 |
-
-| product-metrics-sidecar | 9102 |
-
-| order-metrics-sidecar | 9103 |
-
-
-
-\## Verification
-
-
-
-\### Health Checks
-
+### 1. Test Health Checks
 ```bash
-
 curl http://localhost:3001/health
-
 curl http://localhost:3002/health
-
 curl http://localhost:3003/health
-
 ```
-
-
-
-\### Trigger Logs
-
-```bash
-
-curl http://localhost:3001/
-
-curl http://localhost:3002/
-
-curl http://localhost:3003/
-
-```
-
-
-
-\### View Aggregated Logs (with enriched fields)
-
-```bash
-
-curl http://localhost:8080/logs
-
-```
-
-
-
-Expected response includes `service\_name` and `environment` fields added by the logging sidecar:
-
+Expected:
 ```json
+{"status": "healthy"}
+```
 
-\[
+### 2. Trigger Log Generation
+```bash
+curl http://localhost:3001/
+curl http://localhost:3002/
+curl http://localhost:3003/
+```
 
-&nbsp; {
-
-&nbsp;   "level": "info",
-
-&nbsp;   "message": "Health check called",
-
-&nbsp;   "timestamp": "2026-02-28T15:31:41Z",
-
-&nbsp;   "service\_name": "user-service",
-
-&nbsp;   "environment": "development"
-
-&nbsp; }
-
+### 3. Verify Logs Reached Aggregator
+```bash
+curl http://localhost:8080/logs
+```
+Expected — logs contain `service_name` and `environment` added by sidecars:
+```json
+[
+  {
+    "level": "info",
+    "message": "Health check called",
+    "timestamp": "2026-02-28T15:31:41Z",
+    "service_name": "user-service",
+    "environment": "development"
+  }
 ]
-
 ```
 
-
-
-\### View Enriched Metrics
-
+### 4. Verify Enriched Metrics
 ```bash
-
 curl http://localhost:9101/metrics
-
 curl http://localhost:9102/metrics
-
 curl http://localhost:9103/metrics
-
+```
+Expected — metrics contain `service_name` and `environment` labels:
+```
+# HELP http_requests_total Total HTTP requests
+# TYPE http_requests_total counter
+http_requests_total{method="GET",path="/",service_name="user-service",environment="development"} 5
 ```
 
-
-
-Expected response includes `service\_name` and `environment` labels added by the metrics sidecar:
-
-```
-
-\# HELP http\_requests\_total Total HTTP requests
-
-\# TYPE http\_requests\_total counter
-
-http\_requests\_total{method="GET",path="/",service\_name="user-service",environment="development"} 5
-
-```
-
-
-
-\### Check Logs Inside a Container
-
+### 5. Check Log File Inside Container
 ```bash
-
 docker exec -it mohammadriyaz-user-service-1 cat /var/log/app/app.log
-
 ```
 
+### 6. Send a Manual Test Log to Aggregator
+```bash
+curl -X POST http://localhost:8080/logs \
+  -H "Content-Type: application/json" \
+  -d "{\"level\":\"info\",\"message\":\"test\",\"timestamp\":\"2026-02-28T00:00:00Z\",\"service_name\":\"test-service\",\"environment\":\"development\"}"
+```
+Expected:
+```json
+{"status": "accepted"}
+```
 
+---
 
-\## Environment Variables
-
-
+## 🔧 Environment Variables
 
 | Variable | Description | Default |
-
 |---|---|---|
+| `USER_SERVICE_PORT` | Port for user-service | `3001` |
+| `PRODUCT_SERVICE_PORT` | Port for product-service | `3002` |
+| `ORDER_SERVICE_PORT` | Port for order-service | `3003` |
+| `LOG_AGGREGATOR_URL` | URL to forward logs | `http://log-aggregator:8080/logs` |
+| `ENVIRONMENT` | Deployment environment label | `development` |
+| `SERVICE_NAME` | Name of the service (set per container) | — |
+| `APP_METRICS_URL` | Metrics URL to scrape (set per sidecar) | — |
 
-| USER\_SERVICE\_PORT | Port for user service | 3001 |
+---
 
-| PRODUCT\_SERVICE\_PORT | Port for product service | 3002 |
+## ⚙️ How It Works
 
-| ORDER\_SERVICE\_PORT | Port for order service | 3003 |
+### Logging Pipeline
+1. App service writes a JSON log entry to `/var/log/app/app.log`
+2. Logging sidecar continuously tails this file via a shared Docker volume
+3. When a new line appears, sidecar parses the JSON and adds `service_name` and `environment`
+4. Enriched log is sent via HTTP POST to the log aggregator
+5. Log aggregator stores the last 10 logs and makes them available via GET `/logs`
 
-| LOG\_AGGREGATOR\_URL | URL of the log aggregator | http://log-aggregator:8080/logs |
+### Metrics Pipeline
+1. App service exposes raw Prometheus metrics at `/metrics`
+2. Metrics sidecar scrapes this endpoint every 15 seconds
+3. Sidecar adds `service_name` and `environment` labels to every metric line
+4. Enriched metrics are served on the sidecar's own `/metrics` endpoint
+5. Any Prometheus server can scrape the sidecar's endpoint for centralized collection
 
-| ENVIRONMENT | Deployment environment label | development |
+---
 
-| SERVICE\_NAME | Name of the service (set per container) | - |
+## 🎯 Key Design Principles
 
-| APP\_METRICS\_URL | URL of the app metrics endpoint (set per sidecar) | - |
+**Separation of Concerns** — Application services only write logs to a file and expose a local metrics endpoint. They have zero knowledge of Fluentd, Prometheus remote-write, OpenTelemetry, or any external observability tool. All forwarding and enrichment logic lives exclusively in the sidecars.
 
+**Language Agnostic** — The sidecar pattern works regardless of what language the app is written in. All three services use Python/Flask, but they could each use a different language and the sidecars would still work identically.
 
+**Read-Only Volume Mounts** — Logging sidecars mount the shared log volume as read-only (`:ro`), preventing accidental modification of application logs.
 
-\## Project Structure
+**Health-Driven Startup** — All sidecars wait for their corresponding application service to be healthy before starting, using Docker Compose `depends_on` with `condition: service_healthy`.
 
-
-
-```
-
-sidecar-project/
-
-├── docker-compose.yml          # Orchestrates all services and sidecars
-
-├── .env.example                # Environment variable documentation
-
-├── README.md                   # This file
-
-├── user-service/
-
-│   ├── app.py                  # Flask app with /health and /metrics endpoints
-
-│   ├── requirements.txt
-
-│   └── Dockerfile
-
-├── product-service/
-
-│   ├── app.py
-
-│   ├── requirements.txt
-
-│   └── Dockerfile
-
-├── order-service/
-
-│   ├── app.py
-
-│   ├── requirements.txt
-
-│   └── Dockerfile
-
-├── logging-sidecar/
-
-│   ├── sidecar.py              # Tails log file, enriches, and forwards logs
-
-│   ├── requirements.txt
-
-│   └── Dockerfile
-
-├── metrics-sidecar/
-
-│   ├── sidecar.py              # Scrapes and re-exposes enriched metrics
-
-│   ├── requirements.txt
-
-│   └── Dockerfile
-
-└── log-aggregator/
-
-&nbsp;   ├── app.py                  # Receives and stores logs via HTTP
-
-&nbsp;   ├── requirements.txt
-
-&nbsp;   └── Dockerfile
-
-```
-
-
-
-\## Key Design Decisions
-
-
-
-\*\*Separation of Concerns\*\*: Application services only write logs to a file and expose a local metrics endpoint. They have zero knowledge of Fluentd, Prometheus remote-write, or any external observability tool. All forwarding and enrichment logic lives in the sidecars.
-
-
-
-\*\*Shared Volume for Logs\*\*: Each app and its logging sidecar share a named Docker volume mounted at `/var/log/app`. The sidecar mounts it as read-only (`:ro`) for security.
-
-
-
-\*\*Network Communication\*\*: Sidecars communicate with their app service using Docker's internal DNS (service names as hostnames). The metrics sidecar scrapes `http://user-service:3001/metrics` over the Docker network.
-
-
-
-\*\*Label Enrichment\*\*: Both sidecars add `service\_name` and `environment` fields/labels via environment variables, making logs and metrics identifiable in a centralized system.
-
+**Infrastructure Independence** — The logging and metrics infrastructure can be updated, replaced, or reconfigured without touching a single line of application code.
